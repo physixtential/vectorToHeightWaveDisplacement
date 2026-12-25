@@ -1,0 +1,22 @@
+// Height from above. Point wrangle, or volume wrangle on a height field (see the last line).
+//
+// Input 1: a flat grid, or a height field, to fill.
+// Input 2: the sea after Ocean Evaluate, with the push left on. Make it larger than input 1 by the largest push on every side.
+//          Copy @P to v@rest before Ocean Evaluate if foam or colour has to follow the water.
+//
+// A ray falls from above onto the sea and stops at the first layer it meets, so a crest that has turned over gives its upper side.
+// This is the drawing step of oceanbaker/bake.py without the polish: the error is that of the sea's own triangles, about 0.3% of the
+// wave height on a 200 m tile of 512 by 512. For the polished map write the sea out as an EXR and run python -m oceanbaker.
+//
+// Not yet run in Houdini.
+
+vector low, high; getbbox(1, low, high);
+vector from = set(@P.x, high.y + 1, @P.z), hit, uv;
+int prim = intersect(1, from, set(0, low.y - high.y - 2, 0), hit, uv);
+if (prim < 0) { @P.y = 0; i@missed = 1; }                          // no sea above this point: input 2 is too small
+else {
+    @P.y = hit.y; i@missed = 0;
+    if (hasprimattrib(1, "rest") || haspointattrib(1, "rest")) v@rest = primuv(1, "rest", prim, uv);
+    vector n = prim_normal(1, prim, uv); f@turned = n.y < 0;       // 1 where the ray met the underside: the grid's faces point down
+}
+// On a height field write  f@height = hit.y;  in place of both @P.y lines and leave out missed, rest and turned.

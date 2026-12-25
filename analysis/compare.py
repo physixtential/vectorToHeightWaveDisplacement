@@ -1,20 +1,35 @@
-import sys,time,numpy as np; sys.path.insert(0,'/home/user/vectortoheightwavedisplacement')
-from oceanbaker import *; from oceanbaker.bake import smooth,FAST
+"""How far off are the usual ways of turning a pushed sea into a height map? Prints the table in README.md. Needs scipy.
+
+The truth is the same sea computed four times finer from its own waves, drawn from above, polished, and read at the same pixels."""
+import os
+import sys
+import time
+import numpy as np
 from scipy.ndimage import map_coordinates
-def bil(f,u,v): return map_coordinates(f,[v,u],order=1,mode="grid-wrap")
-def others(dx,h,dz,size):
-    n=h.shape[0]; c=size/n; i,j=np.meshgrid(np.arange(n,dtype=float),np.arange(n,dtype=float)); out={"push ignored":h}; u,v=i.copy(),j.copy()
-    for it in range(1,33):
-        u,v=i-bil(dx,u,v)/c,j-bil(dz,u,v)/c
-        if it in (1,4,32): out[f"{it} step{'s' if it>1 else ''} back"]=bil(h,u,v)
-    return out
-print("numba",FAST); bake(*wind_sea(n=64).at(0),200.)
-for wind,chop in ((10,2.),(15,2.2),(20,2.6)):
-    s=wind_sea(200.,512,wind,60e3,shortest=1.0); d=s.at(3.,chop); t=time.time(); r=bake(*d,200.); t1=time.time()-t; t=time.time(); q=bake(*d,200.,exact=False); t2=time.time()-t
-    # the truth: the same sea computed eight times finer by its own waves, drawn from above, then looked up at the same pixels
-    N=2048; f=Sea(np.zeros((N,N),complex),np.zeros((N,N)),200.); m=np.r_[0:256,N-256:N]; f.waves[np.ix_(m,m)]=s.waves; f.turn[np.ix_(m,m)]=s.turn
-    n=512; half=0.5*200/n; kx,kz=f.k(); F=Sea(f.waves,f.turn,200.); D=F.at(3.,chop); T=bake(*D,200.,resolution=512); H=s.wave_height
-    err=lambda y: "rms %.3f%%  99%% %.3f%%  worst %.1f%%"%tuple(100*v/H for v in (np.sqrt(np.mean((y-T.height)**2)),np.quantile(np.abs(y-T.height),.99),np.abs(y-T.height).max()))
-    print("wind %d chop %.1f: waves %.2f m, folded %.2f%% of pixels, least squeeze %.2f"%(wind,chop,H,100*T.folded,T.squeeze.min()))
-    for k,y in others(*d,200.).items(): print("   %-14s %s | folded part rms %.1f%%"%(k,err(y),100*np.sqrt(np.mean((y-T.height)[T.sheets>1]**2))/H))
-    print("   %-14s %s  %.0f ms"%("drawn",err(q.height),t2*1e3)); print("   %-14s %s  %.0f ms | folded part rms %.1f%%"%("drawn+polished",err(r.height),t1*1e3,100*np.sqrt(np.mean((r.height-T.height)[T.sheets>1]**2))/H),flush=True)
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from oceanbaker import bake, wind_sea, Sea
+
+
+def steps_back(x, h, z, size, steps):
+    """Reads the push where the pixel is, steps back by it, reads again, and so on, with plain straight-line look-ups."""
+    n = len(h); cell = size / n; look = lambda f, u, v: map_coordinates(f, [v, u], order=1, mode="grid-wrap"); i, j = np.meshgrid(np.arange(n, dtype=float), np.arange(n, dtype=float)); u, v = i, j
+    for _ in range(steps): u, v = i - look(x, u, v) / cell, j - look(z, u, v) / cell
+    return look(h, u, v)
+
+
+def finer(sea, times):
+    n = len(sea.waves); N = n * times; keep = np.r_[0:n // 2, N - n // 2:N]; s = Sea(np.zeros((N, N), complex), np.zeros((N, N)), sea.size); s.waves[np.ix_(keep, keep)] = sea.waves; s.turn[np.ix_(keep, keep)] = sea.turn; return s
+
+
+def main(size=200.0, n=512):
+    bake(*wind_sea(size, 64).at(), size)                                         # compile first, so the times are fair
+    for name, wind, chop in (("Fresh wind", 10, 1.0), ("Strong wind, sharpened", 15, 1.6), ("Breaking storm", 20, 2.6)):
+        sea = wind_sea(size, n, wind, 60e3, shortest=1.0); d = sea.at(3.0, chop); true = bake(*finer(sea, 4).at(3.0, chop), size, n); high = sea.wave_height; rows = []
+        for label, make in (("Push ignored", lambda: d[1]), ("One step back", lambda: steps_back(*d, size, 1)), ("Four steps back", lambda: steps_back(*d, size, 4)), ("Drawn from above only", lambda: bake(*d, size, exact=False).height), ("Drawn, then polished", lambda: bake(*d, size).height)):
+            t = time.time(); off = np.abs(make() - true.height) / high * 100; rows.append((label, np.sqrt(np.mean(off ** 2)), np.quantile(off, 0.99), off.max(), 1e3 * (time.time() - t)))
+        print(f"\n{name}: {wind} m/s, chop {chop}, waves {high:.2f} m, turned over on {100 * true.folded:.3f}% of the tile. Error in percent of the wave height\n{'':24s}{'average':>9s}{'99 in 100':>11s}{'worst':>8s}{'ms':>7s}")
+        for r in rows: print(f"{r[0]:24s}{r[1]:9.3f}{r[2]:11.3f}{r[3]:8.1f}{r[4]:7.0f}")
+
+
+if __name__ == "__main__": main()

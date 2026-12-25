@@ -25,15 +25,19 @@ class Sea:
     def wave_height(self): return float(4 * np.sqrt(0.5 * np.sum(np.abs(self.waves) ** 2)))
 
 
-def wind_sea(size=200.0, n=512, wind=10.0, fetch=200e3, toward=0.0, spread=4.0, seed=1, shortest=None, depth=None):
-    """A random sea for a wind (m/s) that has blown over a fetch (m): the JONSWAP spectrum (Hasselmann et al. 1973). toward: degrees from +x to +z."""
+def wind_sea(size=200.0, n=512, wind=10.0, fetch=200e3, toward=0.0, spread=4.0, seed=1, shortest=None, depth=None, height=None):
+    """A random sea for a wind (m/s) that has blown over a fetch (m): the JONSWAP spectrum (Hasselmann et al. 1973). toward: degrees from +x to +z.
+    height: scale the waves to this significant height. Without it the usual formula decides, which runs high over long fetches: 3.1 m for
+    10 m/s over 200 km, where the energy measured in the same campaign means 2.3 m."""
     s = Sea(np.zeros((n, n), complex), np.zeros((n, n)), size); kx, kz = s.k(); k = np.hypot(kx, kz); kk = np.maximum(k, 1e-9); shallow = np.tanh(np.minimum(k * depth, 50)) if depth else 1.0
     w = np.sqrt(G * kk * shallow); peak = 22 * (G * G / (wind * fetch)) ** (1 / 3); level = 0.076 * (wind ** 2 / (fetch * G)) ** 0.22; b = np.where(w <= peak, 0.07, 0.09)
     e = level * G * G / w ** 5 * np.exp(-1.25 * (peak / w) ** 4) * 3.3 ** np.exp(-((w - peak) ** 2) / (2 * b * b * peak * peak))       # power over angular frequency
     a = np.arctan2(kz, kx) - np.radians(toward); turn = np.linspace(-np.pi, np.pi, 721)[:-1]; e = e * np.cos(a / 2) ** (2 * spread) / (np.mean(np.cos(turn / 2) ** (2 * spread)) * 2 * np.pi)
     slope = 0.5 * G / w * (shallow + (kk * depth * (1 - shallow ** 2) if depth else 0)); power = 2 * e * slope / kk * (2 * np.pi / size) ** 2                                    # to power over kx, kz
     power[0, 0] = 0; power[k > (2 * np.pi / shortest if shortest else 0.9 * np.pi * n / size)] = 0
-    r = np.random.default_rng(seed); s.waves = np.sqrt(power / 2) * (r.normal(size=k.shape) + 1j * r.normal(size=k.shape)); s.turn = np.where(k > 0, w, 0); return s
+    r = np.random.default_rng(seed); s.waves = np.sqrt(power / 2) * (r.normal(size=k.shape) + 1j * r.normal(size=k.shape)); s.turn = np.where(k > 0, w, 0)
+    if height: s.waves *= height / s.wave_height
+    return s
 
 
 def load_sea(path, whole=True):

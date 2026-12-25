@@ -1,0 +1,24 @@
+name: tests
+on: [push, pull_request]
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt pytest scipy matplotlib
+      - run: python -m pytest -q tests
+      - name: the March test scripts still pass on the new core
+        run: for f in legacy/test_*.py; do MPLBACKEND=Agg PYTHONPATH=. python "$f"; done
+  shader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pip install numpy numba
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - run: python tools/check_shader.py

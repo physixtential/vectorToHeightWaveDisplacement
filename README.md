@@ -1,70 +1,82 @@
-# Ocean VFX Baker: Vector-to-Heightfield Displacement
+# Ocean baker
 
-A production-grade library for converting Lagrangian **Vector Displacement** (Gerstner, Stokes, FFT) into physically accurate **Eulerian Heightfields**.
+Sharp wave crests come from pushing water sideways, and a height map cannot store a push. This finds the height map that shows the same
+sea anyway, breaking crests included, so renderers, terrain systems and games that only take heights get the sharp shape too.
 
-This project solves the "Combination Problem" in water rendering: artists want the sharp, bunched crests of vector displacement, but large-scale ocean renderers require heightfields. Our **Hierarchical Newton-Raphson Solver** mathematically inverts the displacement mapping to preserve physical "choppiness" in a standard 2.5D heightmap.
+![Left half: the push ignored, floats hang off the surface. Right half: baked, floats sit on it](docs/slab.jpg)
 
-## Key Features
+Both halves are plain height maps. The floats ride the real, pushed water. Open `page/index.html` in a browser for the live version.
 
-- **Hierarchical Newton-Raphson Inversion**: Resolves the $u + D(u) = x$ mapping with machine precision ($10^{-8}m$).
-- **Multi-Model Support**: Native support for **Gerstner** (trochoidal) and **Stokes** (2nd-order irrotational) wave physics.
-- **Rayleigh Statistical Sampling**: Automatically generate realistic random seas based on target Significant Wave Height ($H_s$).
-- **Strict Physics Validation**: Built-in Jacobian analysis to detect and reject self-intersecting (breaking) waves.
-- **Path-Following Profiles**: High-fidelity visualization that proves particles stay "locked" to the heightfield surface.
+## Use it
 
----
+```
+pip install -r requirements.txt
 
-## Visual Demonstrations
+# a displacement EXR sequence (Houdini, or any package): x in red, height in green, z in blue
+python -m oceanbaker "disp.$F4.exr" --size 200 --out "height.$F4.exr" --rest
 
-### 1. Hierarchical Multi-Scale Alignment
-Proves that high-frequency chop remains perfectly registered while riding on massive, moving swells. The white particles (Lagrangian) are numerically locked to the cyan line (Eulerian).
+# a sea recovered from film by the Ocean from video project (spectrumExtraction)
+python -m oceanbaker --sea sea/sea.npz --frames 1-240 --out "height.$F4.exr"
 
-![Hierarchical Multi-Scale](demo_hierarchical_multi-scale.gif)
-
-### 2. Rayleigh Stochastic Storm
-30 waves sampled from a Rayleigh distribution, resolved into a single stable heightmap. This demonstrates the library's ability to handle arbitrary spectral complexity.
-
-![Rayleigh Stochastic Storm](demo_rayleigh_stochastic_storm.gif)
-
-### 3. The Stokes vs. Gerstner Difference
-Comparison of physical profiles. Stokes waves implement irrotational harmonics, resulting in even sharper crests and flatter troughs than the circular Gerstner approximation.
-
-| Gerstner Profile (Trochoidal) | Stokes Profile (2nd Order Harmonic) |
-| :---: | :---: |
-| ![Gerstner Profile](demo_gerstner_profile.gif) | ![Stokes Profile](demo_stokes_profile.gif) |
-
----
-
-## Technical Details
-
-### The "Bunching" Proof
-In a choppy wave, water particles don't just move up and down; they cluster at the peaks. Traditional heightfield sampling misses this effect, resulting in "mushy" waves. Our baker find the exact rest coordinate $u$ for every render pixel $x$, effectively "baking" that horizontal cluster into the vertical height.
-
-### Mathematical Precision
-The solver calculates the analytical Jacobian for the entire combined spectrum:
-$$J_F = I + \sum \nabla D_i(u)$$
-By using a hierarchical wavelength-descending approach, we ensure the solver never "skips" a wave cycle, maintaining perfect registration even in turbulent cross-sea conditions.
-
----
-
-## Quick Start
-
-```python
-from ocean_baker import StokesWaveModel, GerstnerWaveModel, bake_eulerian_heightfield
-
-# 1. Define your spectrum
-models = [
-    StokesWaveModel(wavelength=100, amplitude=5.0, direction=[0.1, 0]),
-    GerstnerWaveModel(wavelength=10, amplitude=0.5, steepness=0.8, direction=[0, 0.5])
-]
-
-# 2. Bake to a fixed grid
-# Returns X, Z (grid) and Y (heightfield)
-X, Z, Y = bake_eulerian_heightfield(target_res=512, domain_size=200.0, wave_models=models)
+# a made up sea: 12 m/s of wind, 3 m waves
+python -m oceanbaker --wind 12 --height 3 --size 200 --frames 1-240 --out "height.$F4.exr"
 ```
 
-## Repository Structure
-- `ocean_baker.py`: Core modular library.
-- `test_scientific_alignment.py`: Numerical proof of $10^{-15}$ precision.
-- `verify_ocean_scenarios.py`: Validation of wavelength bunching.
-- `generate_demonstration_suite.py`: Re-generates all high-fidelity GIFs.
+| Option | What it does |
+|---|---|
+| `--rest` | also writes where each pixel's water came from (red x, blue z) and how squeezed it is (green, near 0 at a sharp crest). Foam and colour painted on the resting sea can then follow the water |
+| `--order rbg` | height is in blue |
+| `--flip` | the top row of the map is the far side |
+| `--resolution`, `--samples` | another size for the result; average several finer pixels into each when it is coarser than the sea |
+| `--chop` | for made up and filmed seas: 1 is what water does |
+
+From Python:
+
+```python
+from oceanbaker import bake, wind_sea
+sea = wind_sea(size=200, n=512, wind=12)
+push_x, lift, push_z = sea.at(t=3.0, chop=1.0)
+result = bake(push_x, lift, push_z, size=200)      # result.height, rest_x, rest_z, squeeze, sheets
+```
+
+A handful of waves given by formula go through `ocean_baker.py`, with the same calls as before.
+
+In real time: `shaders/bake.glsl` holds the same method for WebGL 2 or OpenGL. In Houdini: `houdini/height_from_above.vfl` drops rays onto
+the pushed sea (written but not yet run in Houdini).
+
+## How far off it is
+
+Error in percent of the wave height, on a 200 m tile of 512 by 512, against the same sea computed four times finer
+(`python analysis/compare.py`):
+
+| Method | Fresh wind, average | worst | Breaking storm, average | worst |
+|---|---|---|---|---|
+| Push ignored | 3.9 | 34 | 10.9 | 65 |
+| One step back | 0.43 | 11 | 3.0 | 46 |
+| Four steps back (usual in games) | 0.29 | 1.7 | 0.67 | 26 |
+| Drawn from above only | 0.32 | 1.9 | 0.22 | 6.7 |
+| **Baked: drawn, then polished** | **0.04** | **0.2** | **0.03** | **7.1** |
+
+Average is root mean square. In a breaking storm the worst pixels lie on the drop below a crest, where half a pixel changes everything.
+If your sea never breaks, four steps back is good enough and simpler.
+
+One 512 by 512 map takes about 0.13 s on four processor cores.
+
+## How it works
+
+1. The pushed surface is drawn from straight above and the highest triangle wins at each pixel. Folds sort themselves out.
+2. Newton's method then moves each pixel to the exact place on the smooth surface between the samples. Doubling the samples cuts the error
+   sixteen times.
+
+What a height map cannot hold is the water and air under an overhang. The map takes the top layer and drops down the face.
+
+## Checks
+
+`python -m pytest tests` compares with a steep wave and a breaking wave solved from their formulas, with points of water carried along by the
+push, and with the volume of water, which has to stay the same. `python tools/check_shader.py` runs the shader in a headless browser and
+compares it with Python: 99 in 100 pixels agree within 0.3% of the wave height, the difference being the simpler curve between samples.
+
+## The March 2026 version
+
+It is in `legacy/`, with its four films. It stopped with an error on any breaking crest (27 of 40 random 3 m storms), took only waves given by
+formula, and its Stokes waves counted the second harmonic twice. The old calls still work and now give the right shape.
