@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.exr
+*.npz
+*.png
+.pytest_cache/

@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choppy height maps</title>
+<meta name="claude:search" content="Ocean baker: turns a sea whose points are pushed sideways (Gerstner waves, FFT ocean displacement maps, vector displacement EXR) into a plain height map that shows the same sharp crests, breaking waves included. Live WebGL sea with floats, a cut through the crests, error table, and how to run it on an EXR sequence.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#0d0e10,#eff0f2);--soft:light-dark(#54585f,#a4a8af);--line:light-dark(#c9ccd1,#34373c);--hot:#ff4f00;--panel:light-dark(#f5f5f6,#1d1f22)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.5 Geist,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:1080px;margin:0 auto;padding:22px 18px 64px}h1{font-weight:600;font-size:clamp(34px,6.6vw,60px);line-height:1.02;letter-spacing:-.035em;margin:0 0 10px;max-width:14ch}
+h2{font-weight:600;font-size:25px;letter-spacing:-.02em;margin:56px 0 8px}p{margin:0 0 12px;max-width:62ch}.soft{color:var(--soft)}
+#sea{display:block;width:100%;aspect-ratio:1.95;margin:4px 0 8px;touch-action:pan-y;cursor:grab;outline-offset:4px}#sea:active{cursor:grabbing}@media(max-width:640px){#sea{aspect-ratio:1.38}}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center;margin:0 0 14px}.two b{display:block;font-weight:600;font-size:19px}.two span{color:var(--soft);font-size:15px}
+.bar{display:grid;gap:12px 28px;grid-template-columns:1fr;align-items:center}@media(min-width:760px){.bar{grid-template-columns:1fr auto}}
+label.s{display:grid;grid-template-columns:auto 1fr 3.2em;gap:12px;align-items:center;min-height:44px}input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--hot)}
+.seg{display:flex;gap:6px}.seg button{flex:1;min-height:44px;padding:0 16px;font:500 16px Geist,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:3px;cursor:pointer}.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+#cut{display:block;width:100%;height:270px;margin:6px 0 4px}.key{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:15px;color:var(--soft)}.key i{display:inline-block;width:22px;height:0;border-top:3px solid;vertical-align:middle;margin-right:8px}
+.wide{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:320px;font-size:16px}th,td{text-align:left;padding:10px 12px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:500;color:var(--soft);font-size:15px}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}tr.us td{font-weight:600}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:14px;overflow-x:auto;font:400 14px/1.55 "Geist Mono",ui-monospace,monospace;margin:0 0 14px}code{font-family:"Geist Mono",ui-monospace,monospace;font-size:.9em}ul{margin:0 0 12px;padding-left:20px;max-width:62ch}li{margin:0 0 7px}a{color:inherit;text-underline-offset:3px}
+#no{display:none;padding:24px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Choppy seas as height maps</h1>
+<p>Sharp crests come from pushing water sideways, which a height map cannot store. This finds the height map that shows the same sea anyway. Both halves below are plain height maps. The floats ride the real, pushed water.</p>
+<canvas id="sea" tabindex="0" aria-label="A slab of moving sea in two halves. Drag to turn it."></canvas>
+<p id="no">This browser cannot draw the live sea (it needs WebGL 2 with float targets). The rest of the page works.</p>
+<div class="two"><div><b>Push ignored</b><span id="missA">floats miss it</span></div><div><b>Baked</b><span id="missB">floats sit on it</span></div></div>
+<div class="bar"><label class="s">Chop <input id="chop" type="range" min="0" max="4" step="0.05" value="1.4"><output id="chopv">1.40</output></label>
+<div class="seg" id="wind"><button data-w="8">Breeze</button><button data-w="13" aria-pressed="true">Fresh</button><button data-w="19">Storm</button></div></div>
+
+<h2>Through the sharpest crest</h2>
+<p>A slice of the same sea, to scale, riding along with its sharpest crest. Water does chop 1. Turn it up past 3 and the crest leans over, so one place holds three layers of water. The baked map takes the top one and drops down the face.</p>
+<canvas id="cut" role="img" aria-label="A slice through the sharpest crest: the pushed water as dots, the baked map as a line through them, the plain map as a dashed line away from them"></canvas>
+<div class="key"><span><i style="border-color:var(--hot)"></i>baked</span><span><i style="border-color:var(--soft);border-top-style:dashed;border-top-width:2px"></i>push ignored</span><span><i style="border-top:0;width:6px;height:6px;border-radius:9px;background:var(--ink)"></i>the pushed water itself</span></div>
+
+<h2>How far off is each method?</h2>
+<p>Error in percent of the wave height, on a 200 m tile of 512 by 512, against the same sea computed four times finer.</p>
+<div class="wide"><table><thead><tr><th>Method</th><th class="n">Fresh wind,<br>average</th><th class="n">worst</th><th class="n">Breaking storm,<br>average</th><th class="n">worst</th></tr></thead><tbody>
+<tr><td>Push ignored</td><td class="n">3.9</td><td class="n">34</td><td class="n">10.9</td><td class="n">65</td></tr>
+<tr><td>One step back</td><td class="n">0.43</td><td class="n">11</td><td class="n">3.0</td><td class="n">46</td></tr>
+<tr><td>Four steps back (usual in games)</td><td class="n">0.29</td><td class="n">1.7</td><td class="n">0.67</td><td class="n">26</td></tr>
+<tr><td>Drawn from above only</td><td class="n">0.32</td><td class="n">1.9</td><td class="n">0.22</td><td class="n">6.7</td></tr>
+<tr class="us"><td>Baked: drawn, then polished</td><td class="n">0.04</td><td class="n">0.2</td><td class="n">0.03</td><td class="n">7.1</td></tr></tbody></table></div>
+<p class="soft" style="margin-top:12px">Average is root mean square. In the breaking storm the worst pixels lie on the drop below a crest, where half a pixel changes everything. If your sea never breaks, four steps back is good enough and simpler.</p>
+
+<h2>How it works</h2>
+<p>The pushed surface is drawn from straight above and the highest triangle wins, so folds sort themselves out. Newton's method then moves each pixel to the exact spot between the samples. Doubling the samples cuts the error sixteen times. A 512 tile takes about 0.13 seconds on four processor cores; the page does the same thing on your graphics card every frame.</p>
+<p>It also writes where each pixel's water came from, so foam and colour painted on the resting sea can follow, and how squeezed the water is, which is where whitecaps belong.</p>
+
+<h2>What was wrong in March</h2>
+<ul><li>Any breaking crest stopped it with an error: 27 of 40 random 3 m storms. Now none do.</li><li>It could only bake waves given by formula, not a displacement map. Now it takes EXR sequences, made up seas, and seas recovered by <i>Ocean from video</i>.</li><li>Its Stokes waves counted the second harmonic twice, so crests were too sharp by 1.7 times. The old calls still work and now give the right shape.</li><li>Five of its seven test scripts no longer ran.</li></ul>
+
+<h2>Use it</h2>
+<pre>git checkout claude/next-2027
+pip install numpy numba OpenEXR
+python -m oceanbaker "disp.$F4.exr" --size 200 --out "height.$F4.exr" --rest
+python -m oceanbaker --sea sea/sea.npz --frames 1-240 --out "height.$F4.exr"</pre>
+<p>Channels are x in red, height in green, z in blue unless <code>--order</code> says otherwise. The shader is <code>shaders/bake.glsl</code>. For Houdini there is a wrangle that shoots rays from above, <code>houdini/height_from_above.vfl</code>, not yet run in Houdini.</p>
+<p>Public repository <a href="https://github.com/physixtential/vectorToHeightWaveDisplacement">vectorToHeightWaveDisplacement</a>, branch <code>claude/next-2027</code>. To go on from anywhere, ask Claude: "Read STATUS.md in the ocean baker and do the first item under Next."</p>
+</main>
+<script>
+{
+const $ = q => document.querySelector(q), css = q => getComputedStyle(document.body).getPropertyValue(q).trim();
+const probe = document.createElement('i'); probe.style.display = 'none'; document.body.append(probe);
+const colour = v => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; };
+const SIZE = 60, big = Math.min(innerWidth, 1080) > 700, N = big ? 256 : 128, M = 2 * N, EDGE = N / 8, FLOATS = 46;
+let chop = 1.4, wind = 13, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* a repeating sea: JONSWAP waves, turned into push and lift by two Fourier transforms a frame */
+const rnd = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const bits = Math.log2(N), rev = new Uint16Array(N), tc = new Float64Array(N / 2), ts = new Float64Array(N / 2);
+for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= (i >> b & 1) << bits - 1 - b; rev[i] = r; }
+for (let i = 0; i < N / 2; i++) { tc[i] = Math.cos(2 * Math.PI * i / N); ts[i] = Math.sin(2 * Math.PI * i / N); }
+const lr = new Float64Array(N), li = new Float64Array(N);
+function line(re, im, at, step) {
+  for (let i = 0; i < N; i++) { const r = rev[i]; lr[r] = re[at + i * step]; li[r] = im[at + i * step]; }
+  for (let len = 1; len < N; len *= 2) { const q = N / 2 / len; for (let a = 0; a < N; a += 2 * len) for (let k = 0; k < len; k++) { const c = tc[k * q], s = ts[k * q], i = a + k, j = i + len, x = lr[j] * c - li[j] * s, y = lr[j] * s + li[j] * c; lr[j] = lr[i] - x; li[j] = li[i] - y; lr[i] += x; li[i] += y; } }
+  for (let i = 0; i < N; i++) { re[at + i * step] = lr[i]; im[at + i * step] = li[i]; }
+}
+const back2 = (re, im) => { for (let j = 0; j < N; j++) line(re, im, j * N, 1); for (let i = 0; i < N; i++) line(re, im, i, N); };
+const ar = new Float64Array(N * N), ai = new Float64Array(N * N), turn = new Float64Array(N * N), ux = new Float64Array(N * N), uz = new Float64Array(N * N), G = 9.80665;
+let tall = 3;
+function raise(U) {
+  const r = rnd(12), fetch = 60e3, peak = 22 * Math.cbrt(G * G / (U * fetch)), level = .076 * (U * U / (fetch * G)) ** .22, d = 2 * Math.PI / SIZE; let norm = 0, sum = 0; const to = .5;
+  for (let q = 0; q < 720; q++) norm += Math.cos(q * Math.PI / 720 - Math.PI / 2) ** 8 / 720;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const q = j * N + i, kx = d * (i < N / 2 ? i : i - N), kz = d * (j < N / 2 ? j : j - N), k = Math.hypot(kx, kz); const u1 = Math.max(r(), 1e-9), u2 = r(); if (!k || k > 2 * Math.PI / 1.1) { ar[q] = ai[q] = turn[q] = ux[q] = uz[q] = 0; continue; }
+    const w = Math.sqrt(G * k), b = w <= peak ? .07 : .09, e = level * G * G / w ** 5 * Math.exp(-1.25 * (peak / w) ** 4) * 3.3 ** Math.exp(-((w - peak) ** 2) / (2 * b * b * peak * peak)), a = Math.atan2(kz, kx) - to;
+    const p = 2 * e * Math.cos(a / 2) ** 8 / (norm * 2 * Math.PI) * .5 * G / w / k * d * d, s = Math.sqrt(p / 2) * Math.sqrt(-2 * Math.log(u1)); ar[q] = s * Math.cos(2 * Math.PI * u2); ai[q] = s * Math.sin(2 * Math.PI * u2); turn[q] = w; ux[q] = kx / k; uz[q] = kz / k; sum += p / 2;
+  }
+  tall = 7 * Math.sqrt(sum); 
+}
+const Ar = new Float64Array(N * N), Ai = new Float64Array(N * N), Br = new Float64Array(N * N), Bi = new Float64Array(N * N), D = new Float32Array(N * N * 4);
+function move(t) {
+  const half = Math.PI / N;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const q = j * N + i, m = ((N - j) % N) * N + (N - i) % N, sx = i < N / 2 ? i : i - N, sz = j < N / 2 ? j : j - N, p = (sx + sz) * half, c = Math.cos(p - turn[q] * t), s = Math.sin(p - turn[q] * t), c2 = Math.cos(p + turn[m] * t), s2 = Math.sin(p + turn[m] * t);
+    const Fr = .5 * (ar[q] * c - ai[q] * s + ar[m] * c2 + ai[m] * s2), Fi = .5 * (ar[q] * s + ai[q] * c + ar[m] * s2 - ai[m] * c2);
+    const x = chop * ux[q], z = chop * uz[q]; Ar[q] = Fr - x * Fr; Ai[q] = Fi - x * Fi; Br[q] = -z * Fi; Bi[q] = z * Fr;           /* height + i push x, and push z */
+  }
+  back2(Ar, Ai); back2(Br, Bi); for (let q = 0; q < N * N; q++) { D[4 * q] = Ai[q]; D[4 * q + 1] = Ar[q]; D[4 * q + 2] = Br[q]; }
+}
+/* the same cubic as the shader, for the floats */
+const W = f => [((-.5 * f + 1) * f - .5) * f, (1.5 * f - 2.5) * f * f + 1, ((-1.5 * f + 2) * f + .5) * f, (.5 * f - .5) * f * f];
+function look(A, n, ch, x, z, o) { const u = x / SIZE * n - .5, v = z / SIZE * n - .5, i = Math.floor(u), j = Math.floor(v), a = W(u - i), b = W(v - j); o[0] = o[1] = o[2] = 0; for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) { const q = 4 * (((j + r - 1 + 4 * n) % n) * n + (i + c - 1 + 4 * n) % n), w = a[c] * b[r]; o[0] += A[q] * w; o[1] += A[q + 1] * w; o[2] += A[q + 2] * w; } return o; }
+
+/* graphics */
+const cv = $('#sea'), gl = cv.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true }), ok = gl && gl.getExtension('EXT_color_buffer_float');
+const LOOK = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;`;
+const BAKE_V = LOOK + `
+uniform sampler2D sea; uniform int n, margin; uniform float size, tallest; out vec2 rest;
+void main() {
+  int w = n + 2 * margin + 1; ivec2 q = ivec2(gl_VertexID % w, gl_VertexID / w) - margin;
+  vec3 d = texelFetch(sea, (q + n * 4) % n, 0).xyz; rest = vec2(q); vec2 p = (rest + 0.5) / float(n) + d.xz / size;
+  gl_Position = vec4(p * 2.0 - 1.0, -d.y / tallest, 1.0);
+}`;
+const CUBIC = `
+void look(vec2 at, out vec3 d, out vec3 dx, out vec3 dz) {
+  vec2 b = floor(at), f = at - b; ivec2 i = ivec2(b); d = dx = dz = vec3(0.0);
+  vec4 wx = vec4(((-0.5 * f.x + 1.0) * f.x - 0.5) * f.x, (1.5 * f.x - 2.5) * f.x * f.x + 1.0, ((-1.5 * f.x + 2.0) * f.x + 0.5) * f.x, (0.5 * f.x - 0.5) * f.x * f.x);
+  vec4 wz = vec4(((-0.5 * f.y + 1.0) * f.y - 0.5) * f.y, (1.5 * f.y - 2.5) * f.y * f.y + 1.0, ((-1.5 * f.y + 2.0) * f.y + 0.5) * f.y, (0.5 * f.y - 0.5) * f.y * f.y);
+  vec4 sx = vec4((-1.5 * f.x + 2.0) * f.x - 0.5, (4.5 * f.x - 5.0) * f.x, (-4.5 * f.x + 4.0) * f.x + 0.5, (1.5 * f.x - 1.0) * f.x);
+  vec4 sz = vec4((-1.5 * f.y + 2.0) * f.y - 0.5, (4.5 * f.y - 5.0) * f.y, (-4.5 * f.y + 4.0) * f.y + 0.5, (1.5 * f.y - 1.0) * f.y);
+  for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) {
+    vec3 v = texelFetch(sea, (i + ivec2(c - 1, r - 1) + n * 4) % n, 0).xyz; d += v * wx[c] * wz[r]; dx += v * sx[c] * wz[r]; dz += v * wx[c] * sz[r];
+  }
+}`;
+const BAKE_F = LOOK + `
+uniform sampler2D sea; uniform int n, m; uniform float size; in vec2 rest; out vec4 result;` + CUBIC + `
+void main() {
+  float cell = size / float(n); vec2 here = gl_FragCoord.xy * float(n) / float(m) - 0.5, at = rest; vec3 d, dx, dz; bool good = false;
+  for (int k = 0; k < 5; k++) {
+    look(at, d, dx, dz); vec2 miss = at + d.xz / cell - here; if (abs(miss.x) + abs(miss.y) < 1e-4) { good = true; break; }
+    float a = 1.0 + dx.x / cell, b = dz.x / cell, c = dx.z / cell, e = 1.0 + dz.z / cell, det = a * e - b * c; if (abs(det) < 1e-3) break;
+    vec2 go = vec2(e * miss.x - b * miss.y, a * miss.y - c * miss.x) / det; float r = length(go); at -= r > 0.75 ? go * 0.75 / r : go;
+  }
+  if (!good) { look(at, d, dx, dz); vec2 miss = at + d.xz / cell - here; good = abs(miss.x) + abs(miss.y) < 2e-3; }
+  if (!good || distance(at, rest) > 2.5) { at = rest; look(at, d, dx, dz); }
+  result = vec4(d.y, (at - here) * cell, (1.0 + dx.x / cell) * (1.0 + dz.z / cell) - dz.x * dx.z / (cell * cell));
+}`;
+const FULL = LOOK + `
+void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
+const PLAIN_F = LOOK + `
+uniform sampler2D sea; uniform int n, m; out vec4 result;` + CUBIC + `
+void main() { vec3 d, dx, dz; look(gl_FragCoord.xy * float(n) / float(m) - 0.5, d, dx, dz); result = vec4(d.y, 0.0, 0.0, 1.0); }`;
+const MAP = `
+uniform sampler2D map; uniform int m; uniform float size;
+vec4 tex(vec2 p) { vec2 u = p / size * float(m) - 0.5, b = floor(u), f = u - b; ivec2 i = ivec2(b) + m * 4; return mix(mix(texelFetch(map, i % m, 0), texelFetch(map, (i + ivec2(1, 0)) % m, 0), f.x), mix(texelFetch(map, (i + ivec2(0, 1)) % m, 0), texelFetch(map, (i + 1) % m, 0), f.x), f.y); }`;
+const SKY = `
+uniform vec3 eye, sun, skyLow, skyHigh, deep, clear;
+vec3 sky(vec3 r) { return mix(skyLow, skyHigh, pow(clamp(r.y, 0.0, 1.0), 0.6)) + vec3(1.0, 0.93, 0.8) * (pow(max(dot(r, sun), 0.0), 240.0) * 1.6 + pow(max(dot(r, sun), 0.0), 12.0) * 0.12); }`;
+const TOP_V = LOOK + MAP + `
+uniform mat4 see; uniform vec4 part; uniform ivec2 cells; uniform vec2 shift; out vec3 at;
+void main() {
+  int q = gl_VertexID / 6, c = gl_VertexID % 6; ivec2 k = ivec2(q % cells.x, q / cells.x) + ivec2(c == 1 || c == 3 || c == 4 ? 1 : 0, c == 2 || c == 4 || c == 5 ? 1 : 0);
+  vec2 p = mix(part.xy, part.zw, vec2(k) / vec2(cells)); at = vec3(p.x, tex(p).x, p.y); gl_Position = see * vec4(at + vec3(shift.x, 0.0, shift.y), 1.0);
+}`;
+const TOP_F = LOOK + MAP + SKY + `
+in vec3 at; uniform vec2 shift; out vec4 c;
+float grain(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1, 0), vec2(127.1, 311.7)), dot(i + vec2(0, 1), vec2(127.1, 311.7)), dot(i + 1.0, vec2(127.1, 311.7)))) * 43758.5); return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }
+void main() {
+  float e = size / float(m); vec4 t = tex(at.xz); vec2 g = vec2(tex(at.xz + vec2(e, 0)).x - tex(at.xz - vec2(e, 0)).x, tex(at.xz + vec2(0, e)).x - tex(at.xz - vec2(0, e)).x) / (2.0 * e);
+  vec3 nn = normalize(vec3(-g.x, 1.0, -g.y)), v = normalize(eye - at - vec3(shift.x, 0.0, shift.y)), r = reflect(-v, nn); r.y = abs(r.y); float f = 0.02 + 0.98 * pow(1.0 - max(dot(nn, v), 0.0), 5.0);
+  float lit = 0.55 + 0.45 * max(dot(nn, sun), 0.0), thin = smoothstep(-0.4, 1.6, at.y) * pow(max(1.0 - nn.y + 0.35 * max(dot(-v, sun), 0.0), 0.0), 0.8);
+  vec3 body = mix(deep, clear, clamp(0.25 + 1.3 * thin, 0.0, 1.0)) * lit; vec3 q = mix(body, sky(r), f);
+  vec2 rest = at.xz + t.yz; float foam = smoothstep(0.42, 0.05, t.w) * smoothstep(0.25, 0.75, 0.6 * grain(rest * 2.2) + 0.4 * grain(rest * 6.1) + 0.25 * smoothstep(0.3, -0.1, t.w)); q = mix(q, vec3(0.93, 0.95, 0.95) * (0.65 + 0.35 * lit), foam);
+  c = vec4(pow(q, vec3(1.0 / 2.2)), 1.0);
+}`;
+const SIDE_V = LOOK + MAP + `
+uniform mat4 see; uniform vec4 part; uniform int cells; uniform float base; uniform vec2 shift; out vec3 at; out float down;
+void main() {
+  int side = gl_InstanceID, k = gl_VertexID / 2; float s = float(k) / float(cells); vec2 a = side == 0 ? vec2(s, 1) : side == 1 ? vec2(1, s) : side == 2 ? vec2(s, 0) : vec2(0, s), p = mix(part.xy, part.zw, a); float h = tex(p).x; down = float(gl_VertexID & 1);
+  at = vec3(p.x, mix(h, base, down), p.y); gl_Position = see * vec4(at + vec3(shift.x, 0.0, shift.y), 1.0);
+}`;
+const SIDE_F = LOOK + SKY + `
+in vec3 at; in float down; out vec4 c;
+void main() { vec3 q = mix(clear * 0.42, deep * 0.7, smoothstep(0.0, 0.9, down)); q += clear * 0.4 * exp(-down * 22.0); c = vec4(pow(q, vec3(1.0 / 2.2)), 1.0); }`;
+const BALL_V = LOOK + `
+layout(location = 0) in vec3 place; uniform mat4 see, turnm; uniform float px, radius; out vec3 mid; 
+void main() { vec4 e = turnm * vec4(place, 1.0); mid = e.xyz; gl_Position = see * vec4(place, 1.0); gl_PointSize = 2.1 * radius * px / gl_Position.w; }`;
+const BALL_F = LOOK + `
+uniform mat4 lens; uniform float radius; uniform vec3 sunEye, upEye; in vec3 mid; out vec4 c;
+void main() {
+  vec2 q = (gl_PointCoord * 2.0 - 1.0) * vec2(1.05, -1.05); float r = dot(q, q); if (r > 1.0) discard; vec3 nn = vec3(q, sqrt(1.0 - r)); vec4 p = lens * vec4(mid + nn * radius, 1.0); gl_FragDepth = 0.5 + 0.5 * p.z / p.w;
+  float band = smoothstep(0.02, 0.06, 0.24 - abs(dot(nn, upEye) - 0.12)); vec3 q3 = mix(vec3(1.0, 0.115, 0.0), vec3(0.95), band) * (0.72 + 0.5 * max(dot(nn, sunEye), 0.0)) + 0.35 * pow(max(dot(reflect(vec3(0, 0, -1), nn), sunEye), 0.0), 24.0); c = vec4(pow(q3, vec3(1.0 / 2.2)), 1.0);
+}`;
+let P, seaTex, baked, plain, fbA, fbB, gridIdx, ballBuf, pack, fence = null; const BAKED = new Float32Array(M * M * 4); let fresh = false;
+function make(v, f) {
+  const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const q = gl.createShader(t); gl.shaderSource(q, s); gl.compileShader(q); if (!gl.getShaderParameter(q, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(q)); gl.attachShader(p, q); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p)); const u = {}; for (let i = 0, k = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < k; i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); } return { p, u };
+}
+const float = n => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, n, n); for (const q of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, q, gl.NEAREST); return t; };
+function setup() {
+  P = { bake: make(BAKE_V, BAKE_F), plain: make(FULL, PLAIN_F), top: make(TOP_V, TOP_F), side: make(SIDE_V, SIDE_F), ball: make(BALL_V, BALL_F) };
+  seaTex = float(N); baked = float(M); plain = float(M); const deepBuf = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, deepBuf); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, M, M);
+  fbA = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbA); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, baked, 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, deepBuf); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw Error('no float target');
+  fbB = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbB); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, plain, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const w = N + 2 * EDGE + 1, idx = new Uint32Array((w - 1) * (w - 1) * 6); let k = 0; for (let j = 0; j < w - 1; j++) for (let i = 0; i < w - 1; i++) { const a = j * w + i; idx[k++] = a; idx[k++] = a + 1; idx[k++] = a + w + 1; idx[k++] = a; idx[k++] = a + w + 1; idx[k++] = a + w; }
+  gridIdx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); gridIdx.count = idx.length; ballBuf = gl.createBuffer(); pack = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack); gl.bufferData(gl.PIXEL_PACK_BUFFER, BAKED.byteLength, gl.STREAM_READ); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+}
+function bakeAll(wait) {
+  gl.bindTexture(gl.TEXTURE_2D, seaTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RGBA, gl.FLOAT, D); gl.viewport(0, 0, M, M); gl.disable(gl.BLEND);
+  let u = P.bake.u; gl.useProgram(P.bake.p); gl.bindFramebuffer(gl.FRAMEBUFFER, fbA); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.clear(gl.DEPTH_BUFFER_BIT); gl.uniform1i(u.n, N); gl.uniform1i(u.m, M); gl.uniform1i(u.margin, EDGE); gl.uniform1f(u.size, SIZE); gl.uniform1f(u.tallest, tall); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIdx); gl.drawElements(gl.TRIANGLES, gridIdx.count, gl.UNSIGNED_INT, 0);
+  if (wait) gl.readPixels(0, 0, M, M, gl.RGBA, gl.FLOAT, BAKED); else if (!fence) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack); gl.readPixels(0, 0, M, M, gl.RGBA, gl.FLOAT, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); HOLD.set(D); }
+  gl.disable(gl.DEPTH_TEST); u = P.plain.u; gl.useProgram(P.plain.p); gl.bindFramebuffer(gl.FRAMEBUFFER, fbB); gl.uniform1i(u.n, N); gl.uniform1i(u.m, M); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+const HOLD = new Float32Array(D.length);            /* the sea that BAKED was made from */
+function collect() { if (fence && gl.clientWaitSync(fence, gl.SYNC_FLUSH_COMMANDS_BIT, 0) !== gl.TIMEOUT_EXPIRED) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, BAKED); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.deleteSync(fence); fence = null; fresh = true; } }
+
+/* view */
+let yaw = .62, pitch = innerWidth < 640 ? .56 : .4, held = false, touched = false; const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; };
+const start = rnd(5), floats = Array.from({ length: FLOATS }, (_, i) => [((i * .754877666 + .5) % 1) * SIZE, ((i * .569840291 + .5) % 1) * SIZE]), R = .82, GAP = 2.4, BASE = -5.5;
+const dark = () => getComputedStyle(document.body).colorScheme === 'dark' || (getComputedStyle(document.documentElement).colorScheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+const lin = h => [1, 3, 5].map(i => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2);
+function draw() {
+  const dpr = Math.min(devicePixelRatio || 1, 2), w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const night = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches), aspect = w / h, fov = .5, f = 1 / Math.tan(fov / 2), far = 400, near = 20;
+  /* as near as the slab allows, whichever way it is turned */
+  const cp = Math.cos(pitch), sp = Math.sin(pitch), half = SIZE * .5 + GAP * .5, fit = (dist, lift) => { let x = 0, lo = 9, hi = -9; for (const [a, b] of [[1.414, 0], [-1.414, 0], [0, 1.414], [0, -1.414]]) for (const y of [BASE, 2.4]) { const e = y - lift, d = dist - b * half * cp - e * sp, v = (e * cp - b * half * sp) * f / d; x = Math.max(x, Math.abs(a * half * f / aspect / d)); lo = Math.min(lo, v); hi = Math.max(hi, v); } return [x, lo, hi]; };
+  let need = 150, lift = -2; for (let q = 0; q < 14; q++) { const [x, lo, hi] = fit(need, lift); lift += (lo + hi) / 2 * need / f * .8; need *= 1 + .8 * (Math.max(x / .985, (hi - lo) / 1.94) - 1); }
+  const aim = [0, lift, 0], eye = [Math.sin(yaw) * cp * need, sp * need + lift, Math.cos(yaw) * cp * need];
+  const z = eye.map((e, i) => e - aim[i]), zl = Math.hypot(...z), Z = z.map(q => q / zl), X = [Z[2], 0, -Z[0]].map((q, _, a) => q / Math.hypot(a[0], a[2])), Y = [Z[1] * X[2] - Z[2] * X[1], Z[2] * X[0] - Z[0] * X[2], Z[0] * X[1] - Z[1] * X[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const V = new Float32Array([X[0], Y[0], Z[0], 0, X[1], Y[1], Z[1], 0, X[2], Y[2], Z[2], 0, -dot(X, eye), -dot(Y, eye), -dot(Z, eye), 1]), L = new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]), S = mul(L, V), sun = [-.52, .5, -.69], sl = Math.hypot(...sun), sn = sun.map(q => q / sl);
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.enable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const parts = [[plain, [0, 0, SIZE / 2, SIZE], -SIZE / 2 - GAP / 2], [baked, [SIZE / 2, 0, SIZE, SIZE], -SIZE / 2 + GAP / 2]], cells = big ? [170, 340] : [110, 220];
+  for (const [prog, side] of [[P.top, 0], [P.side, 1]]) {
+    const u = prog.u; gl.useProgram(prog.p); gl.uniformMatrix4fv(u.see, false, S); gl.uniform1i(u.m, M); gl.uniform1f(u.size, SIZE); gl.uniform3fv(u.eye, eye); gl.uniform3fv(u.sun, sn); gl.uniform3fv(u.skyLow, lin(night ? '#8a9aa3' : '#f3f5f6')); gl.uniform3fv(u.skyHigh, lin(night ? '#33434d' : '#8fa9b4')); gl.uniform3fv(u.deep, lin(night ? '#05333d' : '#0a4a55')); gl.uniform3fv(u.clear, lin(night ? '#2a9d94' : '#37b3a6'));
+    for (const [map, box, x] of parts) { gl.bindTexture(gl.TEXTURE_2D, map); gl.uniform4fv(u.part, box); gl.uniform2f(u.shift, x, -SIZE / 2); if (side) { gl.uniform1i(u.cells, cells[1]); gl.uniform1f(u.base, BASE); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, cells[1] * 2 + 2, 4); } else { gl.uniform2i(u.cells, ...cells); gl.drawArrays(gl.TRIANGLES, 0, cells[0] * cells[1] * 6); } }
+  }
+  const at = new Float32Array(FLOATS * 3), o = [0, 0, 0]; let k = 0; for (const [x, z2] of floats) { look(D, N, 4, x, z2, o); const px = (x + o[0] + SIZE) % SIZE, pz = (z2 + o[2] + SIZE) % SIZE; if (Math.abs(px - SIZE / 2) < R || px < R || px > SIZE - R || pz < R || pz > SIZE - R) continue; at.set([px - SIZE / 2 + (px < SIZE / 2 ? -GAP / 2 : GAP / 2), o[1], pz - SIZE / 2], 3 * k++); }
+  const b = P.ball.u; gl.useProgram(P.ball.p); gl.bindBuffer(gl.ARRAY_BUFFER, ballBuf); gl.bufferData(gl.ARRAY_BUFFER, at, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.uniformMatrix4fv(b.see, false, S); gl.uniformMatrix4fv(b.turnm, false, V); gl.uniformMatrix4fv(b.lens, false, L); gl.uniform1f(b.px, f * h / 2); gl.uniform1f(b.radius, R); gl.uniform3f(b.sunEye, dot(X, sn), dot(Y, sn), dot(Z, sn)); gl.uniform3f(b.upEye, X[1], Y[1], Z[1]); gl.drawArrays(gl.POINTS, 0, k); gl.disableVertexAttribArray(0);
+}
+
+/* how far 3,000 points of pushed water are from each map */
+let easeA = null, easeB = null;
+function misses() {
+  const r = rnd(9), o = [0, 0, 0], q = [0, 0, 0], a = [], b = []; for (let i = 0; i < 3000; i++) { const x = r() * SIZE, z = r() * SIZE; look(HOLD, N, 4, x, z, o); const h = o[1], px = x + o[0], pz = z + o[2]; look(HOLD, N, 4, px, pz, q); a.push(Math.abs(q[1] - h)); look(BAKED, M, 4, px, pz, q); b.push(Math.abs(q[0] - h)); }
+  const typical = v => Math.sqrt(v.sort((p, q) => p - q).slice(0, Math.floor(v.length * .995)).reduce((s, x) => s + x * x, 0) / v.length); easeA = easeA === null ? typical(a) : .7 * easeA + .3 * typical(a); easeB = easeB === null ? typical(b) : .7 * easeB + .3 * typical(b);
+  const say = v => v >= .01 ? `${(v * 100).toFixed(0)} cm` : `${(v * 1000).toFixed(1)} mm`; $('#missA').textContent = `floats miss it by ${say(easeA)}`; $('#missB').textContent = `floats miss it by ${say(easeB)}`;
+}
+
+/* the cut: a slice along the wind through the sharpest crest, riding along with it */
+const AX = [Math.cos(.5), Math.sin(.5)], ride = { x: 0, z: 0, age: 99, t: 0 };
+function sharpest(near) { let best = 9, at = 0; for (let q = 3; q < BAKED.length; q += 4) if (BAKED[q] < best) { if (near) { const i = (q >> 2) % M, j = (q >> 2) / M | 0, w = v => ((v / SIZE + 8.5) % 1 - .5) * SIZE; if (Math.hypot(w((i + .5) * SIZE / M - ride.x), w((j + .5) * SIZE / M - ride.z)) > 3) continue; } best = BAKED[q]; at = q >> 2; } return [best, (at % M + .5) * SIZE / M, ((at / M | 0) + .5) * SIZE / M]; }
+function follow() {
+  const dt = Math.min(Math.max(clock - ride.t, 0), .2), jump = Math.abs(clock - ride.t) > .5; ride.t = clock; ride.age += dt; ride.x += 5.2 * AX[0] * dt; ride.z += 5.2 * AX[1] * dt;
+  if (jump || ride.age > 5) { const all = sharpest(false), own = sharpest(true); if (jump || own[0] > all[0] + .3) { ride.x = all[1]; ride.z = all[2]; ride.age = 0; } else ride.age = 4; } else if (dt) { const own = sharpest(true), w = v => ((v / SIZE + 8.5) % 1 - .5) * SIZE; ride.x += w(own[1] - ride.x) * dt * 1.5; ride.z += w(own[2] - ride.z) * dt * 1.5; }
+}
+function cut() {
+  follow(); const c = $('#cut'), dpr = Math.min(devicePixelRatio || 1, 2), w = c.clientWidth, h = c.clientHeight; if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); } const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const span = big ? 18 : 8.5, s = w / span, o = [0, 0, 0], top = look(BAKED, M, 4, ride.x, ride.z, o)[0], X = d => w / 2 + d * s, Y = y => h * .36 - (y - top) * s, cell = SIZE / N, hot = colour('--hot'), soft = colour('--soft'), ink = colour('--ink');
+  const run = (f, skip) => { g.beginPath(); for (let i = -4; i <= w + 4; i += skip) { const d = (i - w / 2) / s, y = Y(f(ride.x + d * AX[0], ride.z + d * AX[1])); i > -4 ? g.lineTo(i, y) : g.moveTo(i, y); } };
+  const wet = (x, z) => { const u = ((x / SIZE + 8) % 1) * M - .5, v = ((z / SIZE + 8) % 1) * M - .5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, q = (p, r) => BAKED[4 * (((r + M) % M) * M + (p + M) % M)]; return (q(i, j) * (1 - a) + q(i + 1, j) * a) * (1 - b) + (q(i, j + 1) * (1 - a) + q(i + 1, j + 1) * a) * b; };
+  run(wet, 1); g.strokeStyle = hot; g.lineWidth = 4; g.lineJoin = 'round'; g.stroke(); g.lineTo(w + 4, h); g.lineTo(-4, h); g.globalAlpha = .2; g.fillStyle = '#2a9d94'; g.fill(); g.globalAlpha = 1;
+  run((x, z) => look(HOLD, N, 4, x, z, o)[1], 3); g.strokeStyle = soft; g.lineWidth = 2; g.setLineDash([7, 6]); g.stroke(); g.setLineDash([]);
+  g.fillStyle = ink; const R2 = Math.ceil((span / 2 + 5) / cell), i0 = Math.round(ride.x / cell), j0 = Math.round(ride.z / cell), at = (i, j) => { const q = 4 * (((j + 8 * N) % N) * N + (i + 8 * N) % N), x = (i + .5) * cell + HOLD[q] - ride.x, z = (j + .5) * cell + HOLD[q + 2] - ride.z; return [x * AX[0] + z * AX[1], HOLD[q + 1], z * AX[0] - x * AX[1]]; };
+  for (let i = i0 - R2; i < i0 + R2; i++) { const j1 = j0 + Math.round((i - i0) * AX[1] / AX[0]), J = Math.ceil(4 / cell); let a = at(i, j1 - J); for (let j = j1 - J; j < j1 + J; j++) { const b = at(i, j + 1); if ((a[2] < 0) !== (b[2] < 0)) { const t = -a[2] / (b[2] - a[2]), x = X(a[0] + t * (b[0] - a[0])), y = Y(a[1] + t * (b[1] - a[1])); if (x > -4 && x < w + 4) { g.beginPath(); g.arc(x, y, big ? 2.6 : 2.4, 0, 7); g.fill(); } } a = b; } }
+  g.fillStyle = soft; g.font = '400 14px Geist, system-ui, sans-serif'; g.fillRect(12, h - 12, s, 2); g.fillText('1 m', 12, h - 19);
+}
+
+let clock = 40, last = 0, shown = true, beat = 0; const seen = new IntersectionObserver(e => { shown = e.some(q => q.isIntersecting) || shown && !e.length; for (const q of e) q.target.isSeen = q.isIntersecting; shown = cv.isSeen || $('#cut').isSeen; }); seen.observe(cv); seen.observe($('#cut'));
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min((now - last) / 1000, .05); last = now; if (document.hidden || !shown) return; if (!calm) { clock += dt; if (!touched) yaw = .62 + .22 * Math.sin(now / 9000); } 
+  move(clock); bakeAll(false); draw(); collect(); if (fresh) { fresh = false; if ($('#cut').isSeen || beat < 3) cut(); if (beat++ % 12 === 0) misses(); }
+}
+raise(wind);
+if (ok) { try { setup(); requestAnimationFrame(frame); } catch (e) { console.error(e); fail(); } } else fail();
+function fail() { cv.style.display = 'none'; $('#no').style.display = 'block'; }
+$('#chop').addEventListener('input', e => { chop = +e.target.value; $('#chopv').textContent = chop.toFixed(2); easeA = easeB = null; });
+$('#wind').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; wind = +b.dataset.w; for (const q of $('#wind').children) q.setAttribute('aria-pressed', q === b); raise(wind); easeA = easeB = null; });
+let px = 0, py = 0; cv.addEventListener('pointerdown', e => { held = touched = true; px = e.clientX; py = e.clientY; cv.setPointerCapture(e.pointerId); }); cv.addEventListener('pointermove', e => { if (!held) return; yaw -= (e.clientX - px) * .007; if (e.pointerType === 'mouse') pitch = Math.min(1.35, Math.max(.12, pitch + (e.clientY - py) * .005)); px = e.clientX; py = e.clientY; }); for (const q of ['pointerup', 'pointercancel']) cv.addEventListener(q, () => held = false);
+cv.addEventListener('keydown', e => { const k = { ArrowLeft: [-.08, 0], ArrowRight: [.08, 0], ArrowUp: [0, .06], ArrowDown: [0, -.06] }[e.key]; if (k) { touched = true; yaw += k[0]; pitch = Math.min(1.35, Math.max(.12, pitch + k[1])); e.preventDefault(); } });
+window.page = { N, M, SIZE, set(t, c, U) { calm = true; clock = t; if (c !== undefined) { chop = c; $('#chop').value = c; $('#chopv').textContent = c.toFixed(2); } if (U) { wind = U; raise(U); for (const q of $('#wind').children) q.setAttribute('aria-pressed', +q.dataset.w === U); } }, dump() { move(clock); bakeAll(true); return { sea: Array.from(D), baked: Array.from(BAKED) }; } };
+}
+</script>
+</body>
+</html>
