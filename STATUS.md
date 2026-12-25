@@ -3,6 +3,7 @@ name: Ocean baker
 summary: Turns choppy seas (sideways displacement) into plain height maps that show the same surface, breaking crests included.
 state: works, not yet tried in Houdini
 updated: 2026-12-25
+live: https://claude.ai/artifact/FfZEe1CaAcAaL5VBaaqesU
 next: Run houdini/height_from_above.vfl on an Ocean Evaluate sea in Houdini and compare it with python -m oceanbaker.
 ---
 # Status
