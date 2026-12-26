@@ -12,3 +12,9 @@ Start with `STATUS.md`, then `README.md`.
 - Seas recovered from film come from the spectrumExtraction repository as `sea.npz`; `load_sea` moves their origin from the middle of the square
   to its corner.
 - Say what was measured and what has not been run in Houdini. Writing: no em dashes, plain words.
+
+## Wrapping up
+
+When the owner says "wrap up", and at the end of a longer stretch of work: bring `STATUS.md` up to date, commit and push to a branch.
+Then update this project's record in the owner's private Claude artifact "Project hub", document `projects/ocean-baker`: `next`, `state`,
+`updated` (the date) and one line in `log`. Say so if you cannot reach it.
