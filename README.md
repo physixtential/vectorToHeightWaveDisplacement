@@ -42,7 +42,38 @@ result = bake(push_x, lift, push_z, size=200)      # result.height, rest_x, rest
 A handful of waves given by formula go through `ocean_baker.py`, with the same calls as before.
 
 In real time: `shaders/bake.glsl` holds the same method for WebGL 2 or OpenGL. In Houdini: `houdini/height_from_above.vfl` drops rays onto
-the pushed sea (written but not yet run in Houdini).
+the pushed sea.
+
+## Next to Houdini
+
+One Ocean Evaluate sea in Houdini 22.0.508: 25 m/s of wind, 5.6 m waves, chop 1.8, a 200 m tile of 512 by 512, 120 frames. 0.27% of the tile lies under
+a breaking crest. Error in percent of the wave height, mean over all frames (film: `docs/houdini_compare.mp4`):
+
+| | Average | Average in the folds | Worst pixel, mean over frames |
+|---|---|---|---|
+| Push ignored | 13.9 | | |
+| `height_from_above.vfl` in Houdini | 0.32 | 2.1 | 20 |
+| `python -m oceanbaker` | 0.16 | 2.1 | 20 |
+| The two against each other | 0.25 | | 13 |
+
+The truth is the same sea with four times as many samples a side, its waves put back exactly, baked. The worst pixels are the lip of a breaking crest, where
+half a pixel decides between top and trough. Both ways are equally good there.
+
+```
+hython analysis/houdini_sea.py work/sea --frames 1-120
+python analysis/houdini_compare.py exr work/sea
+python -m oceanbaker "work/sea/disp.$F4.exr" --size 200 --out "work/sea/height.$F4.exr" --rest
+python analysis/houdini_compare.py table work/sea
+```
+
+- Ocean Evaluate's samples sit on the grid lines, at -size / 2 + i cells, not in the middle of the cells. Read them there: half a cell off, the
+  shortest waves are lost. The tile of the height map then starts half a cell before -size / 2.
+- The EXRs above are written from the points (x in red, height in green, z in blue, rows along +z), so they need neither `--order` nor `--flip`.
+- Back in Houdini, the first row of a picture is v = 1. For the maps above read `colormap(file, u, 1 - v)` with v along +z; with 1 - v the map lies
+  0.25% from the wrangle, without it 32% (`hython analysis/houdini_back.py work/sea 1,60,120`). Or write the displacement with its top row on the far side
+  and bake with `--flip`: then v runs along +z.
+- Do not use Ocean Evaluate's own "Save to Disk" with an Apprentice licence: it stamps the Houdini logo into the heights. Which `--order` and `--flip`
+  that export needs is still open; on this machine it crashed Houdini on four of five tries.
 
 ## How far off it is
 
